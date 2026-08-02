@@ -1,69 +1,119 @@
-# Prerequisites
-*.d
-
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Linker files
-*.ilk
-
-# Debugger Files
-*.pdb
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-*.so.*
+const int PIN_DATA  = 25;
+const int PIN_CLOCK = 26;
+const int PIN_LATCH = 27;
+const int NUM_REGISTERS = 3;
+byte registerState[NUM_REGISTERS];
 
 
-# Fortran module files
-*.mod
-*.smod
+enum Color { RED, YELLOW, GREEN };
+enum Phase { PHASE_GREEN, PHASE_YELLOW, PHASE_ALLRED };
 
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
+struct LaneNode {
+  const char* name;
+  int redBit, yellowBit, greenBit;
+  LaneNode* next;
+};
 
-# Executables
-*.exe
-*.out
-*.app
 
-# Build directories
-build/
-Build/
-build-*/
+LaneNode laneA = {"A", 0,  1,  2,  nullptr};
+LaneNode laneB = {"B", 3,  4,  5,  nullptr};
+LaneNode laneC = {"C", 8,  9,  10, nullptr};
+LaneNode laneD = {"D", 11, 12, 13, nullptr};
+LaneNode laneE = {"E", 16, 17, 18, nullptr};
+LaneNode laneF = {"F", 19, 20, 21, nullptr};
+LaneNode* currentLane = &laneA;
 
-# CMake generated files
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
-install_manifest.txt
-compile_commands.json
+void buildLaneRing() {
+  laneA.next = &laneB;
+  laneB.next = &laneC;
+  laneC.next = &laneD;
+  laneD.next = &laneE;
+  laneE.next = &laneF;
+  laneF.next = &laneA; 
+}
 
-# Temporary files
-*.tmp
-*.log
-*.bak
-*.swp
+void setBit(int bitIndex, bool state) {
+  int regIndex  = bitIndex / 8;
+  int bitInByte = bitIndex % 8;
+  if (state) registerState[regIndex] |=  (1 << bitInByte);
+  else       registerState[regIndex] &= ~(1 << bitInByte);
+}
 
-# vcpkg
-vcpkg_installed/
+void pushToHardware() {
+  digitalWrite(PIN_LATCH, LOW);
+  for (int i = NUM_REGISTERS - 1; i >= 0; i--) {
+    shiftOut(PIN_DATA, PIN_CLOCK, MSBFIRST, registerState[i]);
+  }
+  digitalWrite(PIN_LATCH, HIGH);
+}
 
-# debug information files
-*.dwo
+void setLaneColor(LaneNode* node, Color color) {
+  setBit(node->redBit,    color == RED);
+  setBit(node->yellowBit, color == YELLOW);
+  setBit(node->greenBit,  color == GREEN);
+}
 
-# test output & cache
-Testing/
-.cache/
+void setAllRed() {
+  LaneNode* p = &laneA;
+  for (int i = 0; i < 6; i++) { setLaneColor(p, RED); p = p->next; }
+}
+
+const unsigned long GREEN_TIME  = 8000;
+const unsigned long YELLOW_TIME = 2000;
+const unsigned long ALLRED_TIME = 1000;
+
+Phase currentPhase = PHASE_ALLRED;
+unsigned long phaseStartTime = 0;
+
+void goToPhase(Phase newPhase) {
+  currentPhase = newPhase;
+  phaseStartTime = millis();
+
+  if (newPhase == PHASE_GREEN) {
+    setAllRed();
+    setLaneColor(currentLane, GREEN);
+  } else if (newPhase == PHASE_YELLOW) {
+    setLaneColor(currentLane, YELLOW);
+  } else {
+    setAllRed();
+  }
+  pushToHardware();
+
+  Serial.print("Jalur ");
+  Serial.print(currentLane->name);
+  Serial.print(" -> fase ");
+  Serial.println(newPhase == PHASE_GREEN ? "HIJAU" : newPhase == PHASE_YELLOW ? "KUNING" : "MERAH");
+}
+
+void setup() {
+  pinMode(PIN_DATA, OUTPUT);
+  pinMode(PIN_CLOCK, OUTPUT);
+  pinMode(PIN_LATCH, OUTPUT);
+  for (int i = 0; i < NUM_REGISTERS; i++) registerState[i] = 0;
+
+  buildLaneRing();
+  Serial.begin(115200);
+  Serial.println("Traffic light 6 jalur / 3 chip 74HC595 dimulai...");
+
+  setAllRed();
+  pushToHardware();
+  goToPhase(PHASE_GREEN);
+}
+
+void loop() {
+  unsigned long now = millis();
+  switch (currentPhase) {
+    case PHASE_GREEN:
+      if (now - phaseStartTime >= GREEN_TIME) goToPhase(PHASE_YELLOW);
+      break;
+    case PHASE_YELLOW:
+      if (now - phaseStartTime >= YELLOW_TIME) goToPhase(PHASE_ALLRED);
+      break;
+    case PHASE_ALLRED:
+      if (now - phaseStartTime >= ALLRED_TIME) {
+        currentLane = currentLane->next;
+        goToPhase(PHASE_GREEN);
+      }
+      break;
+  }
+}
